@@ -128,6 +128,9 @@ void CatServerApi::handleStatus(AsyncWebServerRequest *request) {
     doc["time"] = m_timeSource->currentDateTimeString();
     doc["timezone"] = m_timeSource->timeZone().friendlyName;
     doc["state"] =  stateMap.at(m_engine->state());
+    if (m_engine->state() == Engine::State::Moving) {
+        doc["feeding"] = m_engine->currentFeedingMode() == Engine::FeedingMode::Snack ? "snack" : "meal";
+    }
     doc["fillLevel"] = m_fillSensor ? m_fillSensor->fillLevel() : -1;
     doc["errorState"] = errorStateMap.at(m_engine->errorState());
     doc["lastStallCount"] = m_engine->lastStallCount();

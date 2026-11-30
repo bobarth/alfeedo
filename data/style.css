@@ -82,12 +82,60 @@ h4 {
     justify-content: center;
 }
 
-.feeder-image-col img {
-    width: 130px;
-    height: 200px;
-    object-fit: cover;
-    border-radius: 8px;
+/* ---- Animated feeder picture ---- */
+.feeder-stage {
+    position: relative;
+    width: 150px;
+    aspect-ratio: 455 / 768;
+    background: #000;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--color-border);
+    transition: box-shadow 0.4s;
+}
+
+.feeder-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     display: block;
+}
+
+/* The opaque "cover" image hides the kibble above the current fill level.
+   --cover-bottom is the part of the picture (in %) NOT covered, set from JS. */
+.feeder-cover {
+    clip-path: inset(0 0 var(--cover-bottom, 88%) 0);
+    transition: clip-path 1.2s ease-in-out;
+}
+
+.kibble-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.kibble-pile {
+    transition: opacity 3s ease-out;
+}
+
+.feeder-stage.working {
+    box-shadow: 0 0 0 1px var(--color-accent), 0 0 18px rgba(0, 188, 212, 0.45);
+    animation: feeder-shake 0.16s linear infinite;
+}
+
+@keyframes feeder-shake {
+    0%   { transform: translateX(0); }
+    25%  { transform: translateX(-0.6px); }
+    75%  { transform: translateX(0.6px); }
+    100% { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .feeder-stage.working { animation: none; }
+    .feeder-cover { transition: none; }
 }
 
 /* Fallback: vertical fill bar shown if no image */

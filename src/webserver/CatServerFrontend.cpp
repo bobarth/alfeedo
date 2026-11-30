@@ -34,6 +34,12 @@ extern const uint8_t style_css_end[] asm("_binary_data_style_css_gz_end");
 extern const uint8_t logo_svg_start[] asm("_binary_data_logo_svg_gz_start");
 extern const uint8_t logo_svg_end[] asm("_binary_data_logo_svg_gz_end");
 
+extern const uint8_t feeder_full_jpg_start[] asm("_binary_data_feeder_full_jpg_start");
+extern const uint8_t feeder_full_jpg_end[] asm("_binary_data_feeder_full_jpg_end");
+
+extern const uint8_t feeder_cover_jpg_start[] asm("_binary_data_feeder_cover_jpg_start");
+extern const uint8_t feeder_cover_jpg_end[] asm("_binary_data_feeder_cover_jpg_end");
+
 extern const uint8_t favicon_ico_start[] asm("_binary_data_favicon_ico_gz_start");
 extern const uint8_t favicon_ico_end[] asm("_binary_data_favicon_ico_gz_end");
 
@@ -102,6 +108,8 @@ bool CatServerFrontend::canHandle(AsyncWebServerRequest *request) const {
     return m_routeHandlers.find(request->url()) != m_routeHandlers.end() ||
            request->url() == "/style.css" ||
            request->url() == "/logo.svg" ||
+           request->url() == "/feeder-full.jpg" ||
+           request->url() == "/feeder-cover.jpg" ||
            request->url() == "/favicon.ico";
 }
 
@@ -152,6 +160,16 @@ void CatServerFrontend::handleRequest(AsyncWebServerRequest *request) {
     if (fullPath == "/logo.svg") {
         AsyncWebServerResponse *response = request->beginResponse(200, "image/svg+xml", logo_svg_start, (logo_svg_end - logo_svg_start));
         response->addHeader("Content-Encoding", "gzip");
+        request->send(response);
+        return;
+    }
+
+    if (fullPath == "/feeder-full.jpg" || fullPath == "/feeder-cover.jpg") {
+        bool full = fullPath == "/feeder-full.jpg";
+        const uint8_t *start = full ? feeder_full_jpg_start : feeder_cover_jpg_start;
+        size_t length = full ? (feeder_full_jpg_end - feeder_full_jpg_start) : (feeder_cover_jpg_end - feeder_cover_jpg_start);
+        AsyncWebServerResponse *response = request->beginResponse(200, "image/jpeg", start, length);
+        response->addHeader("Cache-Control", "public, max-age=604800");
         request->send(response);
         return;
     }

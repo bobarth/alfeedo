@@ -6,13 +6,25 @@
     </div>
 
     <div class="main-layout">
-        <!-- Left: feeder image (with vertical fill bar as fallback) -->
+        <!-- Left: animated feeder -->
         <div class="feeder-image-col">
-            <div class="vertical-bar-wrapper">
-                <div class="progress-bar-vertical-container">
-                    <div id="fillBar" class="progress-bar-vertical-fill" style="height: 0%;"></div>
-                    <span class="progress-bar-label" id="fillLabel">0%</span>
-                </div>
+            <div class="feeder-stage" id="stage">
+                <img class="feeder-img" id="feederFull" src="/feeder-full.jpg" alt="Alfeedo feeder">
+                <img class="feeder-img feeder-cover" id="feederCover" src="/feeder-cover.jpg" alt="">
+                <svg class="kibble-layer" id="kibbleLayer" viewBox="0 0 455 768" preserveAspectRatio="none" aria-hidden="true">
+                    <defs>
+                        <radialGradient id="kibbleGrad" cx="35%" cy="30%" r="75%">
+                            <stop offset="0%" stop-color="#d9995c"/>
+                            <stop offset="100%" stop-color="#6f4120"/>
+                        </radialGradient>
+                        <radialGradient id="treatGrad" cx="35%" cy="30%" r="75%">
+                            <stop offset="0%" stop-color="#ffe29a"/>
+                            <stop offset="100%" stop-color="#c8891d"/>
+                        </radialGradient>
+                    </defs>
+                    <g id="kibblePile" class="kibble-pile"></g>
+                    <g id="kibbleFalling"></g>
+                </svg>
             </div>
         </div>
 
@@ -20,7 +32,7 @@
         <div class="info-col">
             <div class="info-row-time" id="serverTime">00:00:00</div>
             <div class="state-value" id="state-label">Idle</div>
-            <div class="fill-value" id="fill-pct">0%</div>
+            <div class="fill-value" id="fill-pct">--%</div>
             <div class="next-timer-value" id="next-timer-label"></div>
             <div id="error-info-box" style="display: none; margin-top: 4px;">
                 <span id="error-label" style="font-size: 0.95em; font-weight: bold;"></span>
@@ -39,41 +51,193 @@
         const title = document.getElementById('title');
         const timeDisplay = document.getElementById('serverTime');
         const initialTimeStr = timeDisplay.getAttribute('data-server-time');
-        const fillLabel = document.getElementById('fillLabel');
         const fillPct = document.getElementById('fill-pct');
-        const fillBar = document.getElementById('fillBar');
         const errorBox = document.getElementById('error-info-box');
         const errorLabel = document.getElementById('error-label');
         const stateLabel = document.getElementById('state-label');
         const nextTimerLabel = document.getElementById('next-timer-label');
         const mealForm = document.getElementById('meal-form');
         const snackForm = document.getElementById('snack-form');
+        const stage = document.getElementById('stage');
+        const feederCover = document.getElementById('feederCover');
+        const pileGroup = document.getElementById('kibblePile');
+        const fallingGroup = document.getElementById('kibbleFalling');
+        const SVGNS = 'http://www.w3.org/2000/svg';
 
         mealForm.addEventListener('submit', function(event) {
             event.preventDefault();
-            feed(this.action);
+            feed(this.action, 'meal');
         });
         snackForm.addEventListener('submit', function(event) {
             event.preventDefault();
-            feed(this.action);
+            feed(this.action, 'snack');
         });
 
-        function feed(action) {
+        // ---------- Feeder animation ----------
+        // Geometry of the 455x768 picture: kibble top and bottom of the funnel chamber,
+        // the outlet, and the bowl opening.
+        const LEVEL_TOP = 92 / 768 * 100;      // % of picture height at 100% full
+        const LEVEL_BOTTOM = 528 / 768 * 100;  // % of picture height at 0% full
+        const OUTLET = { x: 225, y: 512 };
+        const BOWL = { xMin: 135, xMax: 315, yMin: 598, yMax: 616 };
+        const GRAVITY = 1500;                  // picture units / s^2
+        const MAX_PILE = 70;
+
+        // meals: many small kibbles; snacks: fewer, bigger, golden treats
+        const PROFILES = {
+            meal:  { interval: 95,  radius: 10, fill: 'url(#kibbleGrad)' },
+            snack: { interval: 230, radius: 14, fill: 'url(#treatGrad)'  }
+        };
+
+        let particles = [];
+        let spawnTimer = null;
+        let feedingMode = null;
+        let rafId = null;
+        let lastFrame = 0;
+        let pileFadeTimer = null;
+
+        function setFillLevel(pct) {
+            if (pct < 0) {
+                feederCover.style.setProperty('--cover-bottom', (100 - LEVEL_TOP) + '%');
+                return;
+            }
+            const clamped = Math.max(0, Math.min(100, pct));
+            const coverEnd = LEVEL_BOTTOM - (clamped / 100) * (LEVEL_BOTTOM - LEVEL_TOP);
+            feederCover.style.setProperty('--cover-bottom', (100 - coverEnd) + '%');
+        }
+
+        function makeCircle(r, fill) {
+            const c = document.createElementNS(SVGNS, 'circle');
+            c.setAttribute('r', r);
+            c.setAttribute('fill', fill);
+            c.setAttribute('stroke', 'rgba(0,0,0,0.35)');
+            c.setAttribute('stroke-width', '1');
+            return c;
+        }
+
+        function spawnPiece() {
+            const p = PROFILES[feedingMode] || PROFILES.meal;
+            const r = p.radius * (0.85 + Math.random() * 0.3);
+            const el = makeCircle(r, p.fill);
+            const x = OUTLET.x + (Math.random() - 0.5) * 22;
+            fallingGroup.appendChild(el);
+            particles.push({
+                el: el, x: x, y: OUTLET.y,
+                vx: (Math.random() - 0.5) * 18, vy: 30 + Math.random() * 40,
+                landY: BOWL.yMin + Math.random() * (BOWL.yMax - BOWL.yMin),
+                landX: BOWL.xMin + (Math.random() + Math.random()) / 2 * (BOWL.xMax - BOWL.xMin),
+                r: r, fill: p.fill
+            });
+            startLoop();
+        }
+
+        function land(p) {
+            // settle the piece in the bowl pile
+            p.el.remove();
+            const rest = makeCircle(p.r, p.fill);
+            rest.setAttribute('cx', p.landX);
+            rest.setAttribute('cy', p.landY);
+            pileGroup.appendChild(rest);
+            while (pileGroup.childNodes.length > MAX_PILE) {
+                pileGroup.removeChild(pileGroup.firstChild);
+            }
+        }
+
+        function frame(ts) {
+            const dt = Math.min(0.05, (ts - lastFrame) / 1000 || 0.016);
+            lastFrame = ts;
+            particles = particles.filter(function(p) {
+                p.vy += GRAVITY * dt;
+                p.y += p.vy * dt;
+                p.x += (p.landX - p.x) * Math.min(1, 3 * dt) * (p.y > OUTLET.y + 25 ? 1 : 0);
+                if (p.y >= p.landY) {
+                    land(p);
+                    return false;
+                }
+                p.el.setAttribute('cx', p.x);
+                p.el.setAttribute('cy', p.y);
+                return true;
+            });
+            if (particles.length > 0 || spawnTimer) {
+                rafId = requestAnimationFrame(frame);
+            } else {
+                rafId = null;
+            }
+        }
+
+        function startLoop() {
+            if (rafId === null) {
+                lastFrame = performance.now();
+                rafId = requestAnimationFrame(frame);
+            }
+        }
+
+        function startFeeding(mode) {
+            if (feedingMode === mode && spawnTimer) {
+                return;
+            }
+            stopSpawning();
+            feedingMode = mode;
+            stage.classList.add('working');
+            clearTimeout(pileFadeTimer);
+            pileGroup.style.opacity = 1;
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                spawnTimer = setInterval(spawnPiece, (PROFILES[mode] || PROFILES.meal).interval);
+                spawnPiece();
+            }
+        }
+
+        function stopSpawning() {
+            if (spawnTimer) {
+                clearInterval(spawnTimer);
+                spawnTimer = null;
+            }
+        }
+
+        function stopFeeding() {
+            if (!stage.classList.contains('working') && !spawnTimer) {
+                return;
+            }
+            stopSpawning();
+            stage.classList.remove('working');
+            feedingMode = null;
+            // the pile of food in the bowl stays for a while, then fades away
+            clearTimeout(pileFadeTimer);
+            pileFadeTimer = setTimeout(function() {
+                pileGroup.style.opacity = 0;
+                setTimeout(function() { pileGroup.textContent = ''; pileGroup.style.opacity = 1; }, 3200);
+            }, 40000);
+        }
+
+        // A button press starts the animation straight away; short snacks can be over
+        // before the next status poll would notice the motor moving.
+        let optimisticUntil = 0;
+        let optimisticMode = null;
+        const OPTIMISTIC_MS = { meal: 3500, snack: 1600 };
+
+        function feed(action, mode) {
+            optimisticMode = mode;
+            optimisticUntil = Date.now() + OPTIMISTIC_MS[mode];
+            startFeeding(mode);
             fetch(action, {method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded'}})
                 .then(response => {
                     if (response.ok) {
-                        console.log("Meal dispensed successfully!");
+                        console.log("Feed started.");
                         updateDisplay();
                     } else {
                         console.error("Feeder communication error.");
+                        optimisticUntil = 0;
                     }
                 })
                 .catch(error => {
                     console.error("Network error:", error);
+                    optimisticUntil = 0;
                 });
         }
 
+        // ---------- Status polling ----------
         let currentTime = initialTimeStr ? new Date(initialTimeStr) : new Date();
+        let moving = false;
 
         function updateDisplay() {
             const h = currentTime.getHours().toString().padStart(2, '0');
@@ -93,10 +257,14 @@
                     currentTime = new Date(stateData.time);
 
                     const pct = stateData.fillLevel;
-                    fillLabel.textContent = pct + '%';
-                    fillPct.textContent = pct + '%';
-                    fillPct.style.color = pct < 33 ? 'var(--color-status-error)' : 'var(--color-accent)';
-                    fillBar.style.height = pct + '%';
+                    if (pct < 0) {
+                        fillPct.textContent = '--%';
+                        fillPct.style.color = 'var(--color-text-dim)';
+                    } else {
+                        fillPct.textContent = pct + '%';
+                        fillPct.style.color = pct < 33 ? 'var(--color-status-error)' : 'var(--color-accent)';
+                    }
+                    setFillLevel(pct);
 
                     errorBox.style.display = stateData.errorState === "ok" ? "none" : "block";
                     switch (stateData.errorState) {
@@ -110,9 +278,17 @@
                             break;
                     }
 
+                    moving = stateData.state === "moving";
                     switch (stateData.state) {
                         case "idle":    stateLabel.textContent = "Idle"; break;
                         case "moving":  stateLabel.textContent = "Feeding..."; break;
+                    }
+
+                    const optimistic = Date.now() < optimisticUntil;
+                    if (moving) {
+                        startFeeding(stateData.feeding || optimisticMode || 'meal');
+                    } else if (!optimistic) {
+                        stopFeeding();
                     }
 
                     if (stateData.nextTimer.mode !== "off") {
@@ -125,11 +301,16 @@
                 })
                 .catch(error => {
                     console.error('Error fetching status:', error);
-                    fillLabel.textContent = 'E';
+                    fillPct.textContent = 'E';
                 });
         }
 
+        setFillLevel(-1);
         updateDisplay();
-        setInterval(updateDisplay, 1000);
+        // poll quickly while the motor runs so the animation tracks it
+        (function poll() {
+            const delay = (moving || Date.now() < optimisticUntil) ? 500 : 1000;
+            setTimeout(function() { updateDisplay(); poll(); }, delay);
+        })();
     </script>
 </div>

@@ -171,6 +171,10 @@ Engine::State Engine::state() const {
     return State::Idle;
 }
 
+Engine::FeedingMode Engine::currentFeedingMode() const {
+    return m_currentOperation.mode;
+}
+
 Engine::ErrorState Engine::errorState() const {
     if (m_lastStallCount > 3) {
         return ErrorState::Jammed;

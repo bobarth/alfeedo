@@ -72,6 +72,7 @@ class Engine {
     void feed(FeedingMode mode = FeedingMode::Meal);
 
     State state() const;
+    FeedingMode currentFeedingMode() const;
     ErrorState errorState() const;
     int lastStallCount() const;
 
@@ -118,8 +119,8 @@ private:
 
     struct CurrentOperation {
         bool inProgress = false;
-        LogEntry::Type type;
-        FeedingMode mode;
+        LogEntry::Type type = LogEntry::TypeManualFeed;
+        FeedingMode mode = FeedingMode::Meal;
         time_t startTime;
         int stallCountAtStart;
     };
